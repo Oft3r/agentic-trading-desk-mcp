@@ -1,11 +1,13 @@
 ---
 name: agentic-trading-desk-mcp
-description: Script-free deterministic quantitative desk for intraday and short-term swing technical analysis in stocks and ETFs using exclusively Robinhood MCP. Incorporates VWAP, ATR (14, 5m), EMAs (5m/30m/1D), RSI, MACD, Bollinger Bands, TRIX (14, 9), a closed Three-Pillar rubric (-6 to +6), PDT/T+1 control, calibrated profit-taking, a mandatory zero realized loss policy, and a standardized interactive widget.
+description: Script-free, rule-based quantitative desk for intraday and short-term swing technical analysis in stocks and ETFs using exclusively Robinhood MCP. Incorporates VWAP, ATR (14, 5m), EMAs (5m/30m/1D), RSI, MACD, Bollinger Bands, TRIX (14, 9), a closed Three-Pillar rubric (-6 to +6), PDT/T+1 control, calibrated profit-taking, a mandatory zero realized loss policy, and a standardized interactive widget.
 ---
 
 # Agentic Trading Desk (Native MCP — Intraday + Swing)
 
-Script-free quantitative framework for short-term and intraday technical analysis, cycle exhaustion detection, tactical bounces, and portfolio management using exclusively the official Robinhood MCP server tools.
+Script-free, checklist-driven quantitative framework for short-term and intraday technical analysis, cycle exhaustion detection, tactical bounces, and portfolio management using exclusively the official Robinhood MCP server tools.
+
+This is a Gemini Agent Skill that works *with* the official Robinhood MCP server. It is not an MCP server itself, and it is not an official Robinhood product.
 
 ## When to Use This Skill
 
@@ -64,7 +66,7 @@ For up to 10 prioritized symbols, call `get_equity_technical_indicators` (`adjus
 - **Macro & Fundamentals Context:** `get_equity_quotes` on `SPY` and `QQQ`, `get_equity_analyst_ratings`, and `get_earnings_results`.
 - **Never** request the `"15minute"` interval (unsupported by Robinhood MCP).
 
-### Step 4: Deterministic TRIX (14, 9) Calculation — Top 0 to 3 Final Candidates
+### Step 4: TRIX (14, 9) Calculation — Top 0 to 3 Final Candidates
 
 Select **0 to 3 symbols** satisfying `abs(Preliminary_Score) >= 2`, breaking ties by: (1) `abs(Preliminary_Score)` descending, (2) actionable symbols first (profitable positions or entries without a `NO_BUY` veto), (3) highest `PnL %` or largest absolute daily change. If none reaches `>= 2`, skip TRIX.
 
@@ -79,6 +81,8 @@ Select **0 to 3 symbols** satisfying `abs(Preliminary_Score) >= 2`, breaking tie
    - `+1` if (`TRIX(t) > Signal(t)` and `TRIX(t) > TRIX(t-1)`) OR Confirmed local trough.
    - `-1` if (`TRIX(t) < Signal(t)` and `TRIX(t) < TRIX(t-1)`) OR Confirmed local peak.
    - `0` otherwise.
+
+Follow these formulas exactly as a checklist. This is model-assisted arithmetic, not a compiled indicator engine — show the last values so they can be inspected.
 
 ### Step 5: Closed Three-Pillar Rubric (-6 to +6)
 
@@ -135,10 +139,13 @@ Define `profit_pct = ((Price - average_buy_price) / average_buy_price) * 100` an
   - `sellable_whole == 1`: sell 100% (1 share) via `limit`.
   - `sellable_whole == 0` and `shares_available_for_sells > 0` (fractional): sellable only during `regular_hours` with `market` GFD (`[FRACTIONAL_RTH_ONLY]`); outside regular hours return `HOLD_PROFIT [WAIT_RTH_FRACTIONAL]`.
 
-### Step 7: Session Discipline, Simulation, and Mandatory Confirmation
+### Step 7: Session Discipline, Simulation, and Execution Mode
 
 - Prioritize `limit` orders. `market`, `stop`, fractional, and **OCO** orders operate only during `regular_hours` (9:30 AM – 4:00 PM ET); outside regular hours use only `limit` with `extended_hours`.
-- Never submit an order without first running `review_equity_order` or `review_advanced_order`, displaying `market_data_disclosure` verbatim along with any `order_checks` warnings, and having explicit user approval (or noting approval inside the Robinhood app when `customer_approval_required=true`).
+- Never submit an order without first running `review_equity_order` or `review_advanced_order`, and always display `market_data_disclosure` verbatim along with any `order_checks` warnings.
+- **Default (supervised):** After a passing simulation, submit the order so it requires confirmation in the Robinhood app (`customer_approval_required=true` / Trade Approvals ON). Do not auto-execute.
+- **Autonomous mode (opt-in only):** Auto-execute after a passing simulation only if the user has explicitly enabled autonomous / hands-free execution *and* Trade Approvals is OFF in the Robinhood Agentic account settings. If those conditions are not clearly met, stay in supervised mode. Every immutable risk constant in this skill still applies; autonomous mode never overrides them.
+- If Robinhood still requires manual approval, say so clearly so the user can confirm in the app.
 
 ## Recommended Output Format
 
@@ -146,10 +153,14 @@ Define `profit_pct = ((Price - average_buy_price) / average_buy_price) * 100` an
 2. **Three-Pillar + VWAP/ATR Table:** Ticker | Price | Cost | PnL % | VWAP (5m) | ATR (5m) | RSI (5m) | P1 | P2 | P3 | Score | Signal / PDT.
 3. **Compact `HOLD_UNDERWATER` Summary:** Condensed list of underwater positions excluded from the technical batch.
 4. **Technical Breakdown + Top 0-3 TRIX (14, 9) & Order Plan:** Last 3 TRIX and Signal values, daily context (EMA 50/200), and simulation-ready price levels.
-5. **Standardized Interactive Widget (whenever the user requests a widget or visual summary):** Always deliver an inline interactive widget in English with this exact structure:
+5. **Standardized Interactive Widget (whenever the user requests a widget or visual summary):** Always deliver an inline interactive widget with this exact structure, in the **language of the user's request** (default English; honor an explicit override such as Spanish or another language):
    - **Top strip of 4 KPI cards:** (1) Operable Account (`••••XXXX`), total value, equities, daily change %, and realized PnL today; (2) Cash vs. 15% Reserve (amount, %, target, and `BUY_BLOCKED` or free capital status); (3) Guardrails & PDT (`day_trades_5d/3`, `-4%` circuit breaker status, and `Zero Loss: ON`); (4) Automated Execution (number of executed orders, profitable vs. underwater position counts, and scheduled task status).
    - **4 interactive tabs (chips) in the main panel:**
      1. **Three Pillars:** Stacked horizontal bar chart showing individual contributions of `P1` (Structure/VWAP), `P2` (Momentum/TRIX), and `P3` (Macro/Analysts) for up to 10 assets, plus an **interactive inspector panel** directly below (preloaded with the first asset and updated on clicking any bar) displaying Price/Cost, PnL/Day, VWAP/ATR (5m), RSI 5m/1D, Pillars (P1/P2/P3), TRIX (14, 9), Daily Context (EMA 50/200), and Action/Signal.
      2. **10-Asset Table:** Compact 4-column table (`Asset / Price`, `Cost / PnL`, `VWAP / RSI / ATR`, `Pillars / Signal`) covering the full batch.
      3. **Underwater (N):** Full grid displaying every `HOLD_UNDERWATER` position and its `PnL %`, confirming `NO_REALIZED_LOSS_MODE: ON`.
      4. **News & Plan:** Two-column panel with (a) Macro & Key News (`SPY`, `QQQ`, macro/sector events, and stock-specific catalysts) and (b) Automated Plan (executed orders or key levels for the next session, profit-taking targets, cash threshold for buys, and Top 3 TRIX summary).
+
+## Disclaimer
+
+This skill is for technical and educational use. It is not financial advice, an investment recommendation, or a guarantee of performance. Automated and AI-assisted trading can lose real money. Use only an isolated Robinhood Agentic Trading sub-account funded with capital you can afford to lose, start with Trade Approvals ON, and review Robinhood's official disclosures before enabling autonomous order execution.
